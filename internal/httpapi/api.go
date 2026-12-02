@@ -39,6 +39,8 @@ func New(store *ledger.Store, now func() time.Time) http.Handler {
 	mux.HandleFunc("POST /cycles/{cycle}/close", a.closeCycle)
 	mux.HandleFunc("GET /cycles/{cycle}", a.closedCycle)
 	mux.HandleFunc("GET /cycles/{cycle}/reconciliation", a.reconciliation)
+	mux.HandleFunc("POST /cycles/{cycle}/payments", a.matchPayment)
+	mux.HandleFunc("GET /cycles/{cycle}/settlement", a.settlement)
 	return mux
 }
 
@@ -284,6 +286,65 @@ func (a *API) closedCycle(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) reconciliation(w http.ResponseWriter, r *http.Request) {
 	if s, i := a.getClosed(w, r); i >= 0 {
-		write(w, http.StatusOK, clearing.Reconcile(s.Closed[:i+1]))
+		write(w, http.StatusOK, clearing.Reconcile(s.Closed[:i+1], s.Payments))
 	}
+}
+
+// paymentProblem maps the matcher's refusals to status codes. Anything
+// unrecognized is returned as-is so reject logs it rather than exposing it.
+func paymentProblem(err error) error {
+	switch {
+	case errors.Is(err, clearing.ErrPaymentInvalid), errors.Is(err, clearing.ErrNoPayable):
+		return problem{http.StatusBadRequest, err.Error()}
+	case errors.Is(err, clearing.ErrPaymentConflict), errors.Is(err, clearing.ErrCycleNotClosed),
+		errors.Is(err, clearing.ErrOverSettlement):
+		return problem{http.StatusConflict, err.Error()}
+	default:
+		return err
+	}
+}
+
+func (a *API) matchPayment(w http.ResponseWriter, r *http.Request) {
+	cycle, valid := cycleOf(w, r)
+	if !valid {
+		return
+	}
+	var req clearing.PaymentRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	var payment clearing.Payment
+	var created bool
+	if !a.update(w, func(s *ledger.State) (bool, error) {
+		var err error
+		payment, created, err = clearing.MatchPayment(s.Closed, s.Payments, cycle, req)
+		if err != nil {
+			return false, paymentProblem(err)
+		}
+		return created, nil
+	}) {
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	write(w, status, payment)
+}
+
+func (a *API) settlement(w http.ResponseWriter, r *http.Request) {
+	cycle, valid := cycleOf(w, r)
+	if !valid {
+		return
+	}
+	s, ok := a.read(w)
+	if !ok {
+		return
+	}
+	result, err := clearing.Settle(s.Closed, s.Payments, cycle)
+	if err != nil {
+		reject(w, problem{http.StatusNotFound, err.Error()})
+		return
+	}
+	write(w, http.StatusOK, result)
 }

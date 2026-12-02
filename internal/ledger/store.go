@@ -14,15 +14,16 @@ import (
 	"fareweave/internal/events"
 )
 
-const formatVersion = 1
+const formatVersion = 2
 
 type State struct {
-	Format     int                   `json:"format"`
-	FirstCycle string                `json:"first_cycle"`
-	Revision   uint64                `json:"revision"`
-	Catalog    catalog.Catalog       `json:"catalog"`
-	Taps       map[string]events.Tap `json:"taps"`
-	Closed     []clearing.Snapshot   `json:"closed"`
+	Format     int                         `json:"format"`
+	FirstCycle string                      `json:"first_cycle"`
+	Revision   uint64                      `json:"revision"`
+	Catalog    catalog.Catalog             `json:"catalog"`
+	Taps       map[string]events.Tap       `json:"taps"`
+	Closed     []clearing.Snapshot         `json:"closed"`
+	Payments   map[string]clearing.Payment `json:"payments"`
 }
 
 // Store coordinates requests within one process. Give each server its own file.
@@ -45,6 +46,7 @@ func Open(path, firstCycle string) (*Store, error) {
 		s.state = State{
 			Format: formatVersion, FirstCycle: firstCycle, Catalog: catalog.New(),
 			Taps: make(map[string]events.Tap), Closed: []clearing.Snapshot{},
+			Payments: make(map[string]clearing.Payment),
 		}
 		if err := s.write(s.state); err != nil {
 			return nil, err
@@ -57,8 +59,15 @@ func Open(path, firstCycle string) (*Store, error) {
 	if err := json.Unmarshal(data, &s.state); err != nil {
 		return nil, fmt.Errorf("read ledger: %w", err)
 	}
+	// Ledgers written before payment advices were recorded simply have no
+	// payments section; they keep every earlier record and start with none.
+	if s.state.Format == formatVersion-1 && s.state.Payments == nil {
+		s.state.Format = formatVersion
+		s.state.Payments = make(map[string]clearing.Payment)
+	}
 	if s.state.Format != formatVersion || s.state.FirstCycle != firstCycle ||
-		s.state.Catalog.Aliases == nil || s.state.Catalog.Runs == nil || s.state.Taps == nil || s.state.Closed == nil {
+		s.state.Catalog.Aliases == nil || s.state.Catalog.Runs == nil || s.state.Taps == nil ||
+		s.state.Closed == nil || s.state.Payments == nil {
 		return nil, errors.New("ledger format, first cycle or required sections do not match")
 	}
 	expected := firstCycle

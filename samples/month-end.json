@@ -150,5 +150,31 @@
   {
     "method": "GET",
     "path": "/cycles/2026-03/preview"
+  },
+  {
+    "method": "POST",
+    "path": "/cycles/2026-01/payments",
+    "body": {
+      "number": "BANK-9001",
+      "carrier": "alder",
+      "amount_cents": 300
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/cycles/2026-01/payments",
+    "body": {
+      "number": "BANK-9002",
+      "carrier": "alder",
+      "amount_cents": 200
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/cycles/2026-01/settlement"
+  },
+  {
+    "method": "GET",
+    "path": "/cycles/2026-02/settlement"
   }
 ]
